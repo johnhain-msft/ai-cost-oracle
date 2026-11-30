@@ -1,0 +1,4 @@
+# Every path is owned by the maintainer, so GitHub requests their review on every pull request.
+# This is also how Dependabot pull requests get a reviewer: the `reviewers` option in
+# dependabot.yml was retired on 2025-05-20 in favour of this file.
+* @johnhain-msft

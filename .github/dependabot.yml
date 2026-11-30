@@ -1,3 +1,9 @@
+# Reviewers and labels are deliberately left unset:
+#   reviewers - GitHub retired this option on 2025-05-20. Review requests now come from
+#               .github/CODEOWNERS.
+#   labels    - custom labels replace Dependabot's defaults, and any that do not already exist
+#               in the repository are ignored. Left unset, Dependabot creates `dependencies`
+#               and the ecosystem label itself.
 version: 2
 updates:
   - package-ecosystem: "github-actions"
@@ -8,11 +14,6 @@ updates:
       time: "06:00"
       timezone: "America/New_York"
     open-pull-requests-limit: 5
-    reviewers:
-      - "johnhain-msft"
-    labels:
-      - "dependencies"
-      - "github-actions"
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
@@ -21,8 +22,3 @@ updates:
       time: "06:00"
       timezone: "America/New_York"
     open-pull-requests-limit: 5
-    reviewers:
-      - "johnhain-msft"
-    labels:
-      - "dependencies"
-      - "python"

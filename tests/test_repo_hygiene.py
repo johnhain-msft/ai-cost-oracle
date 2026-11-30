@@ -1,4 +1,4 @@
-"""Repository hygiene: Dependabot config, CI workflow and plugin manifests stay consistent.
+"""Repository hygiene: Dependabot, CODEOWNERS, CI and plugin manifests stay consistent.
 
 These tests are stdlib-only on purpose. The project supports Python >=3.10, has no
 third-party dependencies, and CI installs nothing but pytest. That rules out PyYAML, and
@@ -19,6 +19,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 DEPENDABOT = ROOT / ".github" / "dependabot.yml"
+CODEOWNERS = ROOT / ".github" / "CODEOWNERS"
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 PYPROJECT = ROOT / "pyproject.toml"
 PLUGIN_JSON = ROOT / ".claude-plugin" / "plugin.json"
@@ -28,7 +29,7 @@ YAML_CONFIGS = [DEPENDABOT, CI_WORKFLOW]
 PLUGIN_MANIFESTS = [PLUGIN_JSON, MARKETPLACE_JSON]
 ECOSYSTEMS = ["github-actions", "pip"]
 
-OWNER = "johnhain-msft"
+OWNER = "@johnhain-msft"  # as written in CODEOWNERS
 PYTHON_VERSIONS = ("3.10", "3.12")
 # CI must run the same command the README documents under "Development".
 PYTEST_COMMAND = "python3 -m pytest tests/ -v"
@@ -203,6 +204,32 @@ def _root_entry(ecosystem: str) -> dict[str, Any] | None:
     return None
 
 
+def _ecosystems_setting(option: str) -> list[Any]:
+    """The ``package-ecosystem`` of every Dependabot update entry that sets ``option``."""
+    return [entry.get("package-ecosystem") for entry in _dependabot_updates() if option in entry]
+
+
+def _codeowners_rules(text: str) -> list[tuple[str, list[str]]]:
+    """``(pattern, owners)`` for every rule in CODEOWNERS text, in file order."""
+    rules = []
+    for line in text.splitlines():
+        fields = line.split("#", 1)[0].split()
+        if fields:
+            rules.append((fields[0], fields[1:]))
+    return rules
+
+
+def _owned_everywhere_by(rules: list[tuple[str, list[str]]], owner: str) -> bool:
+    """True when ``owner`` is certain to be a code owner of every path.
+
+    The last matching rule wins and ``*`` matches every path, so each path is decided by the last
+    ``*`` rule or by a later rule. Requiring all of those rules to name ``owner`` is therefore
+    enough, without having to match each pattern against real paths.
+    """
+    catch_all = [index for index, (pattern, _) in enumerate(rules) if pattern == "*"]
+    return bool(catch_all) and all(owner in owners for _, owners in rules[catch_all[-1] :])
+
+
 def _ci_jobs() -> list[dict[str, Any]]:
     jobs = _dig(_load_yaml(_read(CI_WORKFLOW)), "jobs")
     assert isinstance(jobs, dict) and jobs, "ci.yml declares no jobs"
@@ -261,11 +288,43 @@ def test_dependabot_schedule_interval_is_weekly(ecosystem):
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("ecosystem", ECOSYSTEMS)
-def test_dependabot_assigns_owner_as_reviewer(ecosystem):
-    reviewers = _dig(_root_entry(ecosystem), "reviewers")
-    assert isinstance(reviewers, list) and OWNER in reviewers, (
-        f"{ecosystem}: reviewers must be a list containing {OWNER!r}, got {reviewers!r}"
+def test_dependabot_does_not_use_the_retired_reviewers_option():
+    """GitHub retired ``reviewers`` on 2025-05-20, so it requests nothing; CODEOWNERS does."""
+    ecosystems = _ecosystems_setting("reviewers")
+    assert not ecosystems, (
+        f"reviewers is set for {ecosystems!r}, but GitHub retired that option on 2025-05-20. "
+        "Remove it: review requests now come from .github/CODEOWNERS."
+    )
+
+
+@pytest.mark.unit
+def test_dependabot_does_not_set_custom_labels():
+    """Custom labels replace Dependabot's defaults and are dropped unless they already exist."""
+    ecosystems = _ecosystems_setting("labels")
+    assert not ecosystems, (
+        f"labels is set for {ecosystems!r}. Custom labels replace Dependabot's defaults and are "
+        "ignored when the repository does not have them, which leaves pull requests unlabelled. "
+        "Remove the option so Dependabot creates its own labels, or create the labels first "
+        "and then relax this test."
+    )
+
+
+# --------------------------------------------------------------------------------------
+# .github/CODEOWNERS
+# --------------------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_codeowners_names_the_owner_for_every_path():
+    """CODEOWNERS is what gets a Dependabot pull request a reviewer.
+
+    Dependabot's own ``reviewers`` option was retired on 2025-05-20. GitHub now requests review
+    from the code owners of the files a pull request changes, so the owner has to own them all.
+    """
+    rules = _codeowners_rules(_read(CODEOWNERS))
+    assert _owned_everywhere_by(rules, OWNER), (
+        f"CODEOWNERS needs a catch-all '* {OWNER}' rule that no later rule takes ownership "
+        f"away from; found {rules!r}"
     )
 
 
@@ -393,3 +452,20 @@ def test_project_version_is_read_from_the_project_table_only():
         '[project]\nname = "x"\nversion = "2.0.1"\n'
     )
     assert _parse_project_version(text) == "2.0.1"
+
+
+@pytest.mark.unit
+def test_codeowners_check_follows_last_match_wins_precedence():
+    def owned(text: str) -> bool:
+        return _owned_everywhere_by(_codeowners_rules(text), OWNER)
+
+    catch_all = f"# comment\n*  {OWNER}  # trailing comment\n"
+    assert owned(catch_all)
+    assert owned(catch_all + f"docs/ {OWNER} @other\n")  # a later rule may add owners
+    assert owned("/.github/ @other\n" + catch_all)  # an earlier rule is overridden by the catch-all
+    assert not owned(catch_all + "/.github/ @other\n")  # a later rule that drops the owner wins
+    assert not owned(catch_all + "/.github/\n")  # a rule with no owners clears ownership
+    assert not owned("* @other\n")
+    assert not owned(f"docs/ {OWNER}\n")  # no catch-all rule, so other paths are unowned
+    assert not owned(f"# * {OWNER}\n")  # a commented-out rule does not count
+    assert not owned(f"* @other  # {OWNER} is only named in a comment\n")  # nor does a comment
