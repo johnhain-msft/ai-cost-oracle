@@ -288,6 +288,20 @@ def test_dependabot_schedule_interval_is_weekly(ecosystem):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("ecosystem", ECOSYSTEMS)
+def test_dependabot_schedule_and_pull_request_budget(ecosystem):
+    entry = _root_entry(ecosystem)
+    assert entry is not None
+    assert entry["schedule"] == {
+        "interval": "weekly",
+        "day": "monday",
+        "time": "06:00",
+        "timezone": "America/New_York",
+    }
+    assert entry["open-pull-requests-limit"] == 5
+
+
+@pytest.mark.unit
 def test_dependabot_does_not_use_the_retired_reviewers_option():
     """GitHub retired ``reviewers`` on 2025-05-20, so it requests nothing; CODEOWNERS does."""
     ecosystems = _ecosystems_setting("reviewers")
@@ -307,6 +321,29 @@ def test_dependabot_does_not_set_custom_labels():
         "Remove the option so Dependabot creates its own labels, or create the labels first "
         "and then relax this test."
     )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("ecosystem", ECOSYSTEMS)
+@pytest.mark.parametrize(
+    ("option", "values", "check"),
+    [
+        ("reviewers", ["johnhain-msft"], test_dependabot_does_not_use_the_retired_reviewers_option),
+        ("labels", ["dependencies", "python"], test_dependabot_does_not_set_custom_labels),
+    ],
+    ids=["reviewers", "labels"],
+)
+def test_dependabot_reintroduced_option_is_rejected(
+    ecosystem, option, values, check, tmp_path, monkeypatch
+):
+    updates = _dependabot_updates()
+    entry = next(entry for entry in updates if entry.get("package-ecosystem") == ecosystem)
+    entry[option] = values
+    config = tmp_path / "dependabot.yml"
+    config.write_text(f"version: 2\nupdates: {json.dumps(updates)}\n", encoding="utf-8")
+    monkeypatch.setitem(globals(), "DEPENDABOT", config)
+    with pytest.raises(AssertionError, match=rf"{option} is set"):
+        check()
 
 
 # --------------------------------------------------------------------------------------
@@ -375,6 +412,39 @@ def test_ci_runs_the_documented_pytest_command():
         if isinstance(step, dict) and "run" in step
     ]
     assert PYTEST_COMMAND in commands, f"ci.yml must run {PYTEST_COMMAND!r}; found {commands!r}"
+
+
+@pytest.mark.unit
+def test_ci_execution_and_concurrency_settings():
+    workflow = _load_yaml(_read(CI_WORKFLOW))
+    assert workflow["name"] == "CI"
+    assert workflow["concurrency"] == {
+        "group": "${{ github.workflow }}-${{ github.ref }}",
+        "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+    }
+    job = workflow["jobs"]["test"]
+    assert job["name"] == "pytest (Python ${{ matrix.python-version }})"
+    assert job["runs-on"] == "ubuntu-latest"
+    assert job["timeout-minutes"] == 10
+    assert job["strategy"] == {
+        "fail-fast": False,
+        "matrix": {"python-version": list(PYTHON_VERSIONS)},
+    }
+
+
+@pytest.mark.unit
+def test_ci_test_job_steps_use_the_matrix_and_only_install_pytest():
+    steps = _dig(_load_yaml(_read(CI_WORKFLOW)), "jobs", "test", "steps")
+    assert steps == [
+        {"uses": "actions/checkout@v4"},
+        {
+            "name": "Set up Python ${{ matrix.python-version }}",
+            "uses": "actions/setup-python@v5",
+            "with": {"python-version": "${{ matrix.python-version }}"},
+        },
+        {"name": "Install test runner", "run": "python -m pip install --upgrade pip pytest"},
+        {"name": "Run test suite", "run": PYTEST_COMMAND},
+    ]
 
 
 # --------------------------------------------------------------------------------------
@@ -469,3 +539,6 @@ def test_codeowners_check_follows_last_match_wins_precedence():
     assert not owned(f"docs/ {OWNER}\n")  # no catch-all rule, so other paths are unowned
     assert not owned(f"# * {OWNER}\n")  # a commented-out rule does not count
     assert not owned(f"* @other  # {OWNER} is only named in a comment\n")  # nor does a comment
+    assert not owned("")
+    assert owned(catch_all + "/.github/ @other\n" + catch_all)
+    assert not owned(catch_all + "* @other\n")
