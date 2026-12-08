@@ -129,9 +129,13 @@ def cmd_models(args: argparse.Namespace) -> int:
     del args
     print("Claude models (USD per 1M tokens in/out):")
     for model, price in sorted(CLAUDE_PRICES.items()):
-        print(
-            f"  {model:<22} ${price.input_per_mtok:>5.2f} / ${price.output_per_mtok:>6.2f}"
-        )
+        line = f"  {model:<22} ${price.input_per_mtok:>5.2f} / ${price.output_per_mtok:>6.2f}"
+        if price.long_context_threshold is not None:
+            line += (
+                f"  (prompts over {price.long_context_threshold:,} tokens: "
+                f"${price.long_input_per_mtok:.2f} / ${price.long_output_per_mtok:.2f})"
+            )
+        print(line)
     print("Copilot models: learned from session history (run: cost-oracle status)")
     return 0
 
