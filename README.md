@@ -12,7 +12,7 @@ that makes it more accurate over time.
 ![python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![deps](https://img.shields.io/badge/dependencies-stdlib%20only-blue)
 ![privacy](https://img.shields.io/badge/data-never%20leaves%20your%20machine-informational)
-![license](https://img.shields.io/badge/license-MIT-lightgrey)
+![license](https://img.shields.io/badge/license-Apache--2.0-lightgrey)
 
 ![cost-oracle demo](assets/demo.svg)
 
