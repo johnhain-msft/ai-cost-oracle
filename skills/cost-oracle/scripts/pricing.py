@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 # Cache pricing relative to base input rate (standard Anthropic multipliers).
+# Some models use a lower cache-read multiplier; see ModelPrice.
 CACHE_READ_MULTIPLIER: float = 0.10
 CACHE_WRITE_5M_MULTIPLIER: float = 1.25
 CACHE_WRITE_1H_MULTIPLIER: float = 2.00
@@ -20,26 +21,55 @@ NANO_AIU_PER_AIC: int = 1_000_000_000
 
 @dataclass(frozen=True)
 class ModelPrice:
-    """USD per million tokens for one Claude model."""
+    """USD per million tokens for one Claude model.
+
+    ``long_context_threshold`` marks models priced by prompt length: a request
+    whose prompt (input + cache read + cache write tokens) exceeds it pays the
+    ``long_*`` rates on every token category.
+    """
 
     model: str
     input_per_mtok: float
     output_per_mtok: float
+    cache_read_multiplier: float = CACHE_READ_MULTIPLIER
+    long_context_threshold: int | None = None
+    long_input_per_mtok: float | None = None
+    long_output_per_mtok: float | None = None
 
 
-# Published Claude API rates (USD / MTok), current as of 2026-10.
+# Published Claude API rates (USD / MTok), last confirmed 2026-12-08 against
+# https://platform.claude.com/docs/en/about-claude/pricing.
+# Order matters: an id that is a prefix of another must come after it.
 CLAUDE_PRICES: dict[str, ModelPrice] = {
     price.model: price
     for price in (
+        ModelPrice("claude-fable-5-2", 8.00, 40.00, cache_read_multiplier=0.025),
+        ModelPrice("claude-fable-5-1", 10.00, 50.00, cache_read_multiplier=0.025),
         ModelPrice("claude-fable-5", 10.00, 50.00),
+        ModelPrice("claude-mythos-5-2", 8.00, 40.00, cache_read_multiplier=0.025),
+        ModelPrice("claude-mythos-5-1", 10.00, 50.00, cache_read_multiplier=0.025),
         ModelPrice("claude-mythos-5", 10.00, 50.00),
+        ModelPrice("claude-opus-5-5", 4.00, 20.00, cache_read_multiplier=0.05),
         ModelPrice("claude-opus-5", 5.00, 25.00),
         ModelPrice("claude-opus-4-8", 5.00, 25.00),
         ModelPrice("claude-opus-4-7", 5.00, 25.00),
         ModelPrice("claude-opus-4-6", 5.00, 25.00),
-        ModelPrice("claude-sonnet-5", 3.00, 15.00),
+        ModelPrice("claude-opus-4-5", 5.00, 25.00),
+        ModelPrice("claude-opus-4-1", 15.00, 75.00),
+        ModelPrice("claude-opus-4", 15.00, 75.00),
+        ModelPrice("claude-sonnet-5-5", 2.00, 10.00, cache_read_multiplier=0.05),
+        ModelPrice("claude-sonnet-5", 2.00, 10.00),
         ModelPrice("claude-sonnet-4-6", 3.00, 15.00),
         ModelPrice("claude-sonnet-4-5", 3.00, 15.00),
+        ModelPrice("claude-sonnet-4", 3.00, 15.00),
+        ModelPrice(
+            "claude-haiku-5-5",
+            0.10,
+            0.50,
+            long_context_threshold=100_000,
+            long_input_per_mtok=0.50,
+            long_output_per_mtok=2.50,
+        ),
         ModelPrice("claude-haiku-4-5", 1.00, 5.00),
     )
 }
@@ -87,12 +117,24 @@ def resolve_claude_price(model: str) -> ModelPrice:
 def claude_request_cost_usd(model: str, usage: TokenUsage) -> float:
     """Exact USD cost of one Claude request at published rates."""
     price = resolve_claude_price(model)
-    input_rate = price.input_per_mtok / 1_000_000
-    output_rate = price.output_per_mtok / 1_000_000
+    input_per_mtok = price.input_per_mtok
+    output_per_mtok = price.output_per_mtok
+    if price.long_context_threshold is not None:
+        prompt_tokens = (
+            usage.input_tokens
+            + usage.cache_read_tokens
+            + usage.cache_write_5m_tokens
+            + usage.cache_write_1h_tokens
+        )
+        if prompt_tokens > price.long_context_threshold:
+            input_per_mtok = price.long_input_per_mtok or input_per_mtok
+            output_per_mtok = price.long_output_per_mtok or output_per_mtok
+    input_rate = input_per_mtok / 1_000_000
+    output_rate = output_per_mtok / 1_000_000
     return (
         usage.input_tokens * input_rate
         + usage.output_tokens * output_rate
-        + usage.cache_read_tokens * input_rate * CACHE_READ_MULTIPLIER
+        + usage.cache_read_tokens * input_rate * price.cache_read_multiplier
         + usage.cache_write_5m_tokens * input_rate * CACHE_WRITE_5M_MULTIPLIER
         + usage.cache_write_1h_tokens * input_rate * CACHE_WRITE_1H_MULTIPLIER
     )
