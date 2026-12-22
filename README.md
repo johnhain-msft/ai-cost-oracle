@@ -139,6 +139,15 @@ expect them to tighten as you feed back actual costs. Session-level baselines
 exclude trivial one-shot sessions so background noise doesn't drag the task
 size toward zero.
 
+Claude estimates use the standard
+[published API rates](https://platform.claude.com/docs/en/about-claude/pricing),
+including each model's own cache-read rate and Claude Haiku 5.5's higher rates
+for prompts over 100,000 tokens. Fast mode, the Batch API discount and the
+US-only inference surcharge are not modeled.
+
+After an update adds models to the price table, run `cost-oracle train` again:
+training skips Claude requests whose model has no known price.
+
 ## Repository layout
 
 ```

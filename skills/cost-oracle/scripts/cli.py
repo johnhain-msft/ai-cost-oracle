@@ -132,6 +132,12 @@ def cmd_models(args: argparse.Namespace) -> int:
         print(
             f"  {model:<22} ${price.input_per_mtok:>5.2f} / ${price.output_per_mtok:>6.2f}"
         )
+        if price.long_context_threshold is not None:
+            label = f"  prompt > {price.long_context_threshold:,}"
+            print(
+                f"  {label:<22} ${price.long_input_per_mtok:>5.2f}"
+                f" / ${price.long_output_per_mtok:>6.2f}"
+            )
     print("Copilot models: learned from session history (run: cost-oracle status)")
     return 0
 
