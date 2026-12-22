@@ -35,7 +35,8 @@ They anchor to percentiles of the user's own observed sessions.
 1. **First use / stale corpus:** run `status`; if there is no corpus, run
    `train` and summarize what it found (requests, sessions, models) before
    estimating. Training is read-only over `~/.claude/projects` and
-   `~/.copilot/session-store.db`.
+   `~/.copilot/session-store.db` (`$COPILOT_HOME/session-store.db` when
+   `COPILOT_HOME` is set).
 2. **Estimating:** pick the provider and model from the user's request. Pick
    the complexity tier from the task description and say which tier you chose.
    If the user gives a budget for the task itself, pass `--budget` — the CLI

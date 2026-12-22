@@ -11,7 +11,9 @@ session history.
 
 ## Locating the CLI
 
-Find `cli.py` by checking these locations in order (use the first that exists):
+Find `cli.py` by checking these locations in order (use the first that exists).
+When the `COPILOT_HOME` environment variable is set, it replaces `~/.copilot` in
+these paths:
 
 1. `~/.copilot/skills/cost-oracle/scripts/cli.py` or `~/.claude/skills/cost-oracle/scripts/cli.py` (manual install)
 2. A glob of `~/.copilot/installed-plugins/**/skills/cost-oracle/scripts/cli.py` or `~/.claude/plugins/**/skills/cost-oracle/scripts/cli.py` (plugin install)
