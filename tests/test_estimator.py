@@ -96,6 +96,7 @@ def test_claude_estimate_prices_tokens_at_model_rates():
     assert result.unit == "USD"
     assert result.low < result.expected < result.high
     assert "claude-opus-5 history" in result.basis
+    assert "prompt lengths unavailable" not in result.basis
 
 
 @pytest.mark.unit
@@ -214,6 +215,59 @@ def test_haiku_tier_uses_joint_prompt_lengths_for_mixed_requests(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("alias", ["claude-haiku-5.5", "  Claude-Haiku-5.5  "])
+def test_haiku_model_aliases_use_the_same_joint_history(tmp_path, alias):
+    model = "claude-haiku-5-5"
+    requests = [
+        (model, TokenUsage(input_tokens=60_000, output_tokens=1_000)),
+    ] * 15 + [
+        (model, TokenUsage(cache_read_tokens=60_000, output_tokens=1_000)),
+    ] * 15
+    requests += [
+        (
+            "claude-opus-5",
+            TokenUsage(input_tokens=60_000, cache_read_tokens=60_000, output_tokens=1_000),
+        )
+    ] * 30
+    trained = _train_claude(tmp_path, requests)
+    section = trained["providers"]["claude"]
+    own = section["models"][model]
+    baseline = section["all_models"]
+    for field in ("input_tokens", "cache_read_tokens"):
+        assert own["tokens_per_request"][field]["p75"] == 60_000
+        assert baseline["tokens_per_request"][field]["p75"] == 60_000
+    assert own["prompt_tokens_per_request"]["p75"] == 60_000
+    assert baseline["prompt_tokens_per_request"]["p75"] == 120_000
+
+    canonical = estimator.estimate_claude(trained, model, "", "complex", 1.0, n_requests=1)
+    selected = estimator.estimate_claude(trained, alias, "", "complex", 1.0, n_requests=1)
+
+    assert canonical.expected == selected.expected == pytest.approx(0.0071)
+    assert f"{model} history" in selected.basis
+    assert "all-model baseline" not in selected.basis
+    assert selected.model == alias
+
+
+@pytest.mark.unit
+def test_copilot_model_alias_uses_normalized_history_key():
+    trained = _corpus()
+    models = trained["providers"]["copilot"]["models"]
+    models["claude-opus-4-8"] = models.pop("claude-opus-5")
+    models["claude-opus-4-8"]["aic_per_request"] = summarize([15.0] * 20)
+
+    canonical = estimator.estimate_copilot(
+        trained, "claude-opus-4-8", "", "moderate", 1.0, n_requests=1
+    )
+    alias = estimator.estimate_copilot(
+        trained, "claude-opus-4.8", "", "moderate", 1.0, n_requests=1
+    )
+
+    assert canonical.expected == alias.expected == pytest.approx(15.0)
+    assert "claude-opus-4-8 history" in alias.basis
+    assert "all-model baseline" not in alias.basis
+
+
+@pytest.mark.integration
 def test_haiku_estimate_selects_each_band_from_observed_prompt_percentiles(tmp_path):
     model = "claude-haiku-5-5"
     requests = [
@@ -243,6 +297,42 @@ def test_haiku_estimate_selects_each_band_from_observed_prompt_percentiles(tmp_p
 
 
 @pytest.mark.integration
+def test_haiku_interpolated_prompt_at_threshold_stays_short(tmp_path):
+    model = "claude-haiku-5-5"
+    requests = [
+        (model, TokenUsage(input_tokens=size, output_tokens=1_000))
+        for size in [98_737] * 16 + [102_947] * 2
+    ]
+    trained = _train_claude(tmp_path, requests)
+    path = corpus.save(trained)
+    loaded = corpus.load(path)
+    stats = loaded["providers"]["claude"]["models"][model]
+    assert stats["prompt_tokens_per_request"]["p90"] == 100_000
+    assert stats["tokens_per_request"]["input_tokens"]["p90"] == 100_000
+
+    epic = estimator.estimate_claude(loaded, model, "", "epic", 1.0, n_requests=1)
+
+    assert epic.expected == pytest.approx(0.0105)
+    assert "prompt lengths unavailable" not in epic.basis
+
+
+@pytest.mark.integration
+def test_haiku_interpolated_prompt_just_above_threshold_uses_long_tier(tmp_path):
+    model = "claude-haiku-5-5"
+    requests = [
+        (model, TokenUsage(input_tokens=size, output_tokens=1_000))
+        for size in [98_737] * 16 + [102_948] * 2
+    ]
+    trained = _train_claude(tmp_path, requests)
+    stats = trained["providers"]["claude"]["models"][model]
+    assert stats["prompt_tokens_per_request"]["p90"] == 100_000.3
+
+    epic = estimator.estimate_claude(trained, model, "", "epic", 1.0, n_requests=1)
+
+    assert epic.expected == pytest.approx(0.05250015)
+
+
+@pytest.mark.integration
 def test_haiku_estimate_uses_all_model_prompt_stats_for_unseen_model(tmp_path):
     requests = [
         ("claude-opus-5", TokenUsage(input_tokens=120_000, output_tokens=1_000))
@@ -256,6 +346,30 @@ def test_haiku_estimate_uses_all_model_prompt_stats_for_unseen_model(tmp_path):
 
     assert "all-model baseline" in result.basis
     assert result.expected == pytest.approx(0.0625)
+
+
+@pytest.mark.integration
+def test_haiku_sparse_history_switches_prompt_source_at_minimum_sample_count(tmp_path):
+    model = "claude-haiku-5-5"
+    short = (model, TokenUsage(input_tokens=60_000, output_tokens=1_000))
+    long = [
+        TokenUsage(input_tokens=120_000, output_tokens=1_000),
+        TokenUsage(cache_read_tokens=120_000, output_tokens=1_000),
+        TokenUsage(cache_write_5m_tokens=120_000, output_tokens=1_000),
+    ]
+    other = [("claude-opus-5", usage) for usage in long for _ in range(12)]
+    sparse = _train_claude(tmp_path / "sparse", [short] * 14 + other)
+    sufficient = _train_claude(tmp_path / "sufficient", [short] * 15 + other)
+
+    fallback = estimator.estimate_claude(sparse, model, "", "moderate", 1.0, n_requests=1)
+    own = estimator.estimate_claude(sufficient, model, "", "moderate", 1.0, n_requests=1)
+
+    # Both p50 marginal profiles have 60k input and 1k output. The all-model
+    # joint p50 is 120k, but Haiku's own joint p50 is 60k.
+    assert "all-model baseline" in fallback.basis
+    assert fallback.expected == pytest.approx(0.0325)
+    assert f"{model} history" in own.basis
+    assert own.expected == pytest.approx(0.0065)
 
 
 @pytest.mark.integration

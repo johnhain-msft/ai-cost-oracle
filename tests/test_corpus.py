@@ -90,6 +90,18 @@ def test_percentile_interpolates():
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("values", "fraction"),
+    [
+        ([98_737] * 16 + [102_947] * 2, 0.90),
+        ([98_737] * 2 + [102_947] * 12, 0.10),
+    ],
+)
+def test_percentile_keeps_exact_decimal_rank_at_threshold(values, fraction):
+    assert percentile(values, fraction) == 100_000
+
+
+@pytest.mark.unit
 def test_claude_scan_dedupes_streamed_updates(claude_dir):
     requests = claude_source.scan(claude_dir)
     assert len(requests) == 2  # req-1 deduped, synthetic + bad line skipped
@@ -101,6 +113,29 @@ def test_claude_scan_dedupes_streamed_updates(claude_dir):
 @pytest.mark.unit
 def test_claude_scan_missing_dir_returns_empty(tmp_path):
     assert claude_source.scan(tmp_path / "nope") == []
+
+
+@pytest.mark.integration
+def test_training_keeps_output_only_requests_but_skips_zero_usage(tmp_path):
+    projects = tmp_path / "projects"
+    model = "claude-haiku-5-5"
+    records = [
+        {
+            "type": "assistant",
+            "requestId": request_id,
+            "message": {"model": model, "usage": {"output_tokens": output_tokens}},
+        }
+        for request_id, output_tokens in (("output-only", 20_000), ("empty", 0))
+    ]
+    _write_transcript(projects / "project" / "session.jsonl", records)
+
+    trained = corpus.build(claude_dir=projects, copilot_db=tmp_path / "missing.db")
+    claude = trained["providers"]["claude"]
+
+    assert claude["requests"] == 1
+    stats = claude["models"][model]
+    assert stats["prompt_tokens_per_request"] == summarize([0])
+    assert stats["cost_usd_per_request"]["p50"] == pytest.approx(0.01)
 
 
 @pytest.mark.unit
@@ -122,7 +157,7 @@ def test_build_save_load_roundtrip(claude_dir, copilot_db):
     corpus.save(built)
     loaded = corpus.load()
 
-    assert loaded["version"] == corpus.CORPUS_VERSION
+    assert loaded["version"] == corpus.CORPUS_VERSION == 3
     claude_section = loaded["providers"]["claude"]
     assert claude_section["requests"] == 2
     assert claude_section["sessions"] == 1

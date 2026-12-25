@@ -180,6 +180,14 @@ def test_haiku_5_5_pr5_exact_threshold_and_first_token_over():
 
 
 @pytest.mark.unit
+def test_haiku_tier_is_strictly_above_threshold_even_for_fractional_percentiles():
+    price = resolve_claude_price("claude-haiku-5-5")
+    assert price.rates_for_prompt(99_999.75) == (0.10, 0.50)
+    assert price.rates_for_prompt(100_000) == (0.10, 0.50)
+    assert price.rates_for_prompt(100_000.25) == (0.50, 2.50)
+
+
+@pytest.mark.unit
 def test_estimated_prompt_override_only_changes_tier_selection():
     usage = TokenUsage(input_tokens=60_000, cache_read_tokens=60_000, output_tokens=1_000)
     assert claude_request_cost_usd("claude-haiku-5-5", usage) == pytest.approx(0.0355)
@@ -214,9 +222,14 @@ def test_haiku_5_5_output_does_not_count_toward_the_threshold():
 
 
 @pytest.mark.unit
-def test_incomplete_long_context_pricing_is_rejected():
+@pytest.mark.parametrize(
+    "tier",
+    [{"long_context_threshold": 100_000}, {"long_input_per_mtok": 2, "long_output_per_mtok": 10}],
+    ids=["threshold-without-rates", "rates-without-threshold"],
+)
+def test_incomplete_long_context_pricing_is_rejected(tier):
     with pytest.raises(ValueError, match="Incomplete long-context pricing"):
-        ModelPrice("claude-test", 1.00, 5.00, long_context_threshold=100_000)
+        ModelPrice("claude-test", 1.00, 5.00, **tier)
 
 
 @pytest.mark.unit

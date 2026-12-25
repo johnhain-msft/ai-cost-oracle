@@ -13,7 +13,7 @@ import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 
-from pricing import TokenUsage, claude_request_cost_usd, resolve_claude_price
+from pricing import TokenUsage, claude_request_cost_usd, normalize_model, resolve_claude_price
 from stats_util import PERCENTILE_KEYS
 
 TIERS: dict[str, str] = {
@@ -58,6 +58,9 @@ def _band_keys(tier: str) -> tuple[str, str, str]:
 
 def _model_stats(section: dict, model: str, min_samples: int) -> tuple[dict, str]:
     """Prefer the model's own history; fall back to the all-model baseline."""
+    # Training stores normalized ids for both providers; match that key without
+    # changing the spelling the caller supplied in the resulting estimate.
+    model = normalize_model(model)
     model_entry = section.get("models", {}).get(model)
     if model_entry:
         per_request = model_entry.get("cost_usd_per_request") or model_entry.get(
