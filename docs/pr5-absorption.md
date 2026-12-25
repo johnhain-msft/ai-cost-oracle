@@ -41,8 +41,9 @@ PR #7 is retained; no published rate was changed in this work.
   remains absent because #5 reported no published rate, and the Copilot
   nano-AIU conversion remains unchanged. These were not rate-table changes.
 - #5's bug was not copied: the estimator now selects tiers from observed
-  prompt-length percentiles. Version-2 corpora still load and conservatively
-  select base rates when the prompt summary is absent; retraining collects it.
+  prompt-length percentiles. Version-2 corpora still load and select base
+  rates when the prompt summary is absent, which can underestimate; retraining
+  collects it.
 
 ## Verification
 
@@ -51,5 +52,5 @@ PR #7 is retained; no published rate was changed in this work.
   $0.033 and $0.0355 rather than $0.0066 and $0.0071.
 - After the fix, temporarily reverting only the estimator's prompt-length
   override caused the same two failures; restoring it made them pass again.
-- `python -m pytest tests/ -v`: 118 passed on Python 3.13. The mechanical
-  gate passed changed-file lint and the full suite.
+- The full `python -m pytest tests/ -v` suite and the mechanical gate
+  (changed-file lint) passed.

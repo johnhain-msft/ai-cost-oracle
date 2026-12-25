@@ -149,9 +149,9 @@ to select the tier, not the sum of separate token-category percentiles, which
 can invent a longer prompt than any request actually had.
 
 Older version-2 corpora that lack prompt-length data still load. For a model with a
-long-prompt tier, estimates conservatively use its base/short rates when that
-data is unavailable (the CLI notes this in the estimate's basis); they may
-underestimate if the old history actually contained long prompts. Run
+long-prompt tier, estimates then use its base (short-prompt) rates, and the CLI says
+so in the estimate's basis. An estimate from such a corpus can therefore be too low
+if the old history contained prompts over the threshold. Run
 `cost-oracle train` to collect the missing data and use observed tiers.
 Fast mode, the Batch API discount and the US-only inference surcharge are not
 modeled.

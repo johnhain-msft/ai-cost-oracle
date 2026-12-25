@@ -88,7 +88,8 @@ def _tokens_at(tokens_per_request: dict, key: str) -> TokenUsage:
 def _prompt_tokens_at(prompt_stats: dict, key: str) -> float:
     """Observed joint prompt length at a percentile; legacy data uses the base tier."""
     # v2 retained only marginal category percentiles. Reconstructing a prompt
-    # from them can falsely select a long tier; zero safely selects base rates.
+    # from them can falsely select a long tier, so zero selects base rates; that
+    # can underestimate, and the estimate's basis asks the user to retrain.
     return float(prompt_stats.get(key, 0) or 0)
 
 
