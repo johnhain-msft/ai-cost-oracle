@@ -4,11 +4,11 @@ import json
 import sqlite3
 from pathlib import Path
 
-import pytest
-
 import claude_source
 import copilot_source
 import corpus
+import pytest
+from pricing import TokenUsage
 from stats_util import percentile, summarize
 
 
@@ -122,10 +122,14 @@ def test_build_save_load_roundtrip(claude_dir, copilot_db):
     corpus.save(built)
     loaded = corpus.load()
 
+    assert loaded["version"] == corpus.CORPUS_VERSION
     claude_section = loaded["providers"]["claude"]
     assert claude_section["requests"] == 2
     assert claude_section["sessions"] == 1
     assert "claude-opus-5" in claude_section["models"]
+    assert claude_section["models"]["claude-opus-5"]["prompt_tokens_per_request"] == summarize(
+        [1_600.0]
+    )
 
     copilot_section = loaded["providers"]["copilot"]
     assert copilot_section["requests"] == 3
@@ -154,3 +158,49 @@ def test_session_baselines_fall_back_when_all_sessions_small():
 def test_load_without_training_raises():
     with pytest.raises(FileNotFoundError, match="cost-oracle train"):
         corpus.load()
+
+
+@pytest.mark.unit
+def test_training_keeps_joint_prompt_lengths_for_models_and_all_models():
+    requests = [
+        claude_source.ClaudeRequest(
+            "session", "claude-haiku-5-5",
+            TokenUsage(input_tokens=60_000, cache_read_tokens=40_000, output_tokens=200_000),
+            0.0, "",
+        ),
+        claude_source.ClaudeRequest(
+            "session", "claude-haiku-5-5",
+            TokenUsage(cache_write_5m_tokens=60_000, cache_write_1h_tokens=40_000),
+            0.0, "",
+        ),
+        claude_source.ClaudeRequest(
+            "session", "claude-opus-5",
+            TokenUsage(input_tokens=1, cache_read_tokens=20_000,
+                       cache_write_5m_tokens=40_000, cache_write_1h_tokens=60_000),
+            0.0, "",
+        ),
+    ]
+
+    section = corpus._build_claude_section(requests)
+
+    assert section["all_models"]["prompt_tokens_per_request"] == summarize(
+        [100_000.0, 100_000.0, 120_001.0]
+    )
+    assert section["models"]["claude-haiku-5-5"]["prompt_tokens_per_request"] == summarize(
+        [100_000.0, 100_000.0]
+    )
+    assert section["models"]["claude-opus-5"]["prompt_tokens_per_request"] == summarize(
+        [120_001.0]
+    )
+    assert section["all_models"]["tokens_per_request"]["output_tokens"]["p90"] == 160_000
+    assert corpus._build_claude_section([])["all_models"]["prompt_tokens_per_request"] == {
+        "count": 0
+    }
+
+
+@pytest.mark.unit
+def test_load_rejects_unknown_corpus_versions(tmp_path):
+    path = tmp_path / "unknown.json"
+    path.write_text(json.dumps({"version": 999}), encoding="utf-8")
+    with pytest.raises(ValueError, match="Re-run: cost-oracle train"):
+        corpus.load(path)

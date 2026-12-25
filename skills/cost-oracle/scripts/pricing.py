@@ -140,10 +140,19 @@ def resolve_claude_price(model: str) -> ModelPrice:
     raise KeyError(f"No pricing for model '{model}'. Known models: {known_ids}")
 
 
-def claude_request_cost_usd(model: str, usage: TokenUsage) -> float:
-    """Exact USD cost of one Claude request at published rates."""
+def claude_request_cost_usd(
+    model: str, usage: TokenUsage, *, prompt_tokens: float | None = None
+) -> float:
+    """USD cost at published rates for exact usage or an estimated token profile.
+
+    ``prompt_tokens`` overrides only tier selection when an estimate has an
+    observed joint prompt length. Omit it for exact requests, where tier
+    selection comes from that request's own usage.
+    """
     price = resolve_claude_price(model)
-    input_per_mtok, output_per_mtok = price.rates_for_prompt(usage.prompt_tokens)
+    if prompt_tokens is None:
+        prompt_tokens = usage.prompt_tokens
+    input_per_mtok, output_per_mtok = price.rates_for_prompt(prompt_tokens)
     input_rate = input_per_mtok / 1_000_000
     output_rate = output_per_mtok / 1_000_000
     return (

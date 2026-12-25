@@ -1,9 +1,41 @@
 """Tests for the estimator: corpus percentiles -> cost estimates."""
 
-import pytest
+import json
 
+import corpus
 import estimator
+import pytest
+from pricing import TokenUsage, claude_request_cost_usd
 from stats_util import summarize
+
+
+def _train_claude(tmp_path, requests: list[tuple[str, TokenUsage]]) -> dict:
+    projects = tmp_path / "projects"
+    transcript = projects / "fixture" / "session.jsonl"
+    transcript.parent.mkdir(parents=True)
+    records = []
+    for index, (model, usage) in enumerate(requests):
+        records.append(
+            {
+                "type": "assistant",
+                "requestId": f"req-{index}",
+                "timestamp": "2026-10-01T00:00:00Z",
+                "message": {
+                    "model": model,
+                    "usage": {
+                        "input_tokens": usage.input_tokens,
+                        "output_tokens": usage.output_tokens,
+                        "cache_read_input_tokens": usage.cache_read_tokens,
+                        "cache_creation": {
+                            "ephemeral_5m_input_tokens": usage.cache_write_5m_tokens,
+                            "ephemeral_1h_input_tokens": usage.cache_write_1h_tokens,
+                        },
+                    },
+                },
+            }
+        )
+    transcript.write_text("\n".join(json.dumps(record) for record in records), encoding="utf-8")
+    return corpus.build(claude_dir=projects, copilot_db=tmp_path / "missing.db")
 
 
 def _corpus(claude_requests: int = 100, copilot_requests: int = 100) -> dict:
@@ -132,3 +164,141 @@ def test_invalid_request_count_raises():
         estimator.estimate_claude(
             _corpus(), "claude-opus-5", "", "moderate", 1.0, n_requests=0
         )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("first", "second", "prompt_length", "short_cost", "old_cost", "observed_costs"),
+    [
+        # #5: 15 of each; p75 independently picks 60k input and 60k cache read.
+        (
+            TokenUsage(input_tokens=60_000, cache_read_tokens=40_000),
+            TokenUsage(input_tokens=40_000, cache_read_tokens=60_000),
+            100_000,
+            0.0066,
+            0.033,
+            (0.0064, 0.0046),
+        ),
+        # #7: 15 of each; the synthetic p75 prompt is 120k, each real prompt 60k.
+        (
+            TokenUsage(input_tokens=60_000, output_tokens=1_000),
+            TokenUsage(cache_read_tokens=60_000, output_tokens=1_000),
+            60_000,
+            0.0071,
+            0.0355,
+            (0.0065, 0.0011),
+        ),
+    ],
+    ids=["pr5-mixed-cache-split", "pr7-mixed-cached-and-uncached"],
+)
+def test_haiku_tier_uses_joint_prompt_lengths_for_mixed_requests(
+    tmp_path, first, second, prompt_length, short_cost, old_cost, observed_costs
+):
+    model = "claude-haiku-5-5"
+    trained = _train_claude(tmp_path, [(model, first)] * 15 + [(model, second)] * 15)
+    stats = trained["providers"]["claude"]["models"][model]
+    tokens = stats["tokens_per_request"]
+    assert tokens["input_tokens"]["p75"] + tokens["cache_read_tokens"]["p75"] == 120_000
+    assert [
+        claude_request_cost_usd(model, usage) for usage in (first, second)
+    ] == pytest.approx(observed_costs)
+
+    result = estimator.estimate_claude(
+        trained, model, "mixed requests", "complex", calibration=1.0, n_requests=1
+    )
+
+    assert f"{model} history" in result.basis
+    assert result.expected == pytest.approx(short_cost)
+    assert result.expected < old_cost
+    assert stats["prompt_tokens_per_request"] == summarize([prompt_length] * 30)
+
+
+@pytest.mark.integration
+def test_haiku_estimate_selects_each_band_from_observed_prompt_percentiles(tmp_path):
+    model = "claude-haiku-5-5"
+    requests = [
+        (model, TokenUsage(input_tokens=size, output_tokens=1_000))
+        for size in (60_000, 100_000, 120_000)
+        for _ in range(10)
+    ]
+    trained = _train_claude(tmp_path, requests)
+    stats = trained["providers"]["claude"]["models"][model]["prompt_tokens_per_request"]
+    assert stats["p25"] == 60_000
+    assert stats["p50"] == 100_000  # exactly the threshold still uses short rates
+    assert stats["p75"] == 120_000
+
+    moderate = estimator.estimate_claude(
+        trained, model, "", "moderate", calibration=1.0, n_requests=1
+    )
+    complex_ = estimator.estimate_claude(
+        trained, model, "", "complex", calibration=1.0, n_requests=1
+    )
+
+    assert moderate.low == pytest.approx(0.0065)
+    assert moderate.expected == pytest.approx(0.0105)
+    assert moderate.high == pytest.approx(0.0625)
+    assert complex_.low == moderate.expected
+    assert complex_.expected == moderate.high
+    assert complex_.high == moderate.high
+
+
+@pytest.mark.integration
+def test_haiku_estimate_uses_all_model_prompt_stats_for_unseen_model(tmp_path):
+    requests = [
+        ("claude-opus-5", TokenUsage(input_tokens=120_000, output_tokens=1_000))
+    ] * 30
+    trained = _train_claude(tmp_path, requests)
+    assert "claude-haiku-5-5" not in trained["providers"]["claude"]["models"]
+
+    result = estimator.estimate_claude(
+        trained, "claude-haiku-5-5", "", "complex", calibration=1.0, n_requests=1
+    )
+
+    assert "all-model baseline" in result.basis
+    assert result.expected == pytest.approx(0.0625)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("source_model", ["claude-opus-5", "claude-haiku-5-5"])
+def test_legacy_v2_corpus_loads_and_uses_short_tier_without_prompt_stats(tmp_path, source_model):
+    # v2 (current main) retained category summaries only and did not know Haiku 5.5.
+    requests = [
+        (source_model, TokenUsage(input_tokens=60_000, output_tokens=1_000)),
+        (source_model, TokenUsage(cache_read_tokens=60_000, output_tokens=1_000)),
+    ] * 15
+    trained = _train_claude(tmp_path, requests)
+    trained["version"] = 2
+    section = trained["providers"]["claude"]
+    for entry in [section["all_models"], *section["models"].values()]:
+        entry.pop("prompt_tokens_per_request", None)
+    path = corpus.save(trained)
+    loaded = corpus.load(path)
+    assert loaded["version"] == 2
+    assert "prompt_tokens_per_request" not in loaded["providers"]["claude"]["all_models"]
+
+    result = estimator.estimate_claude(
+        loaded, "claude-haiku-5-5", "", "complex", calibration=1.0, n_requests=1
+    )
+
+    expected_basis = "history" if source_model == "claude-haiku-5-5" else "all-model baseline"
+    assert expected_basis in result.basis
+    assert "prompt lengths unavailable, using base tier" in result.basis
+    assert result.expected == pytest.approx(0.0071)
+
+
+@pytest.mark.unit
+def test_empty_prompt_stats_fall_back_to_short_tier():
+    trained = _corpus()
+    models = trained["providers"]["claude"]["models"]
+    stats = models["claude-haiku-5-5"] = models["claude-opus-5"]
+    stats["prompt_tokens_per_request"] = {"count": 0}
+    stats["tokens_per_request"]["input_tokens"] = summarize([60_000.0] * 100)
+    stats["tokens_per_request"]["cache_read_tokens"] = summarize([60_000.0] * 100)
+    stats["tokens_per_request"]["output_tokens"] = summarize([1_000.0] * 100)
+
+    result = estimator.estimate_claude(
+        trained, "claude-haiku-5-5", "", "complex", calibration=1.0, n_requests=1
+    )
+
+    assert result.expected == pytest.approx(0.0071)
+    assert "retrain for observed tiers" in result.basis
