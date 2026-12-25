@@ -1,5 +1,7 @@
 """Read GitHub Copilot CLI session history (~/.copilot/session-store.db).
 
+``COPILOT_HOME``, when set, replaces the whole ``~/.copilot`` directory.
+
 Copilot records one row per model request in ``assistant_usage_events``,
 including ``total_nano_aiu`` — the AIC (AI credit) spend for that request.
 That column is the training signal for Copilot estimates.
@@ -7,13 +9,12 @@ That column is the training signal for Copilot estimates.
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
 from pricing import nano_aiu_to_aic, normalize_model
-
-DEFAULT_COPILOT_DB = Path.home() / ".copilot" / "session-store.db"
 
 _QUERY = """
 SELECT session_id, model, input_tokens, output_tokens,
@@ -22,6 +23,13 @@ SELECT session_id, model, input_tokens, output_tokens,
 FROM assistant_usage_events
 WHERE total_nano_aiu IS NOT NULL
 """
+
+
+def default_copilot_db() -> Path:
+    """Session store under ``COPILOT_HOME``, or ``~/.copilot`` when unset or empty."""
+    override = os.environ.get("COPILOT_HOME")
+    home = Path(override) if override else Path.home() / ".copilot"
+    return home / "session-store.db"
 
 
 @dataclass(frozen=True)
@@ -59,7 +67,7 @@ def scan(copilot_db: Path | None = None) -> list[CopilotRequest]:
     The database is opened read-only so a live Copilot session is never
     disturbed. A missing database simply yields an empty corpus.
     """
-    db_path = copilot_db or DEFAULT_COPILOT_DB
+    db_path = copilot_db or default_copilot_db()
     if not db_path.is_file():
         return []
     uri = f"file:{db_path}?mode=ro&immutable=0"

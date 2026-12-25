@@ -8,7 +8,7 @@ per-request records) and in **USD for Claude** (token-based, priced at
 published API rates) — trained on _your_ session history, with a feedback loop
 that makes it more accurate over time.
 
-![tests](https://img.shields.io/badge/tests-30%20passing-brightgreen)
+[![tests](https://github.com/johnhain-msft/ai-cost-oracle/actions/workflows/ci.yml/badge.svg)](https://github.com/johnhain-msft/ai-cost-oracle/actions/workflows/ci.yml)
 ![python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![deps](https://img.shields.io/badge/dependencies-stdlib%20only-blue)
 ![privacy](https://img.shields.io/badge/data-never%20leaves%20your%20machine-informational)
@@ -41,6 +41,9 @@ _Animated replay of a real session — full unedited output in
    | -------- | ------------------------------ | ---------------------------------------------------------------------------------------------- |
    | Claude   | `~/.claude/projects/*/*.jsonl` | Exact per-request token usage (input, output, cache read/write), priced at published API rates |
    | Copilot  | `~/.copilot/session-store.db`  | Per-request AIC spend (`total_nano_aiu`), per model                                            |
+
+   When `COPILOT_HOME` is set, training reads `$COPILOT_HOME/session-store.db`
+   instead. `train --copilot-db <path>` overrides both.
 
 2. **Estimation** — a task is mapped to a complexity tier, each tier anchored
    to a percentile of _your_ observed sessions:
@@ -110,7 +113,7 @@ Estimate this migration, but spend at most $0.05 on the estimate and use Haiku.
 ### Directly (CLI)
 
 ```bash
-alias cost-oracle='python3 ~/.copilot/skills/cost-oracle/scripts/cli.py'
+alias cost-oracle='python3 "${COPILOT_HOME:-$HOME/.copilot}/skills/cost-oracle/scripts/cli.py"'
 
 cost-oracle train                      # (re)build the baseline corpus
 cost-oracle estimate --provider claude --model claude-opus-5 \
@@ -146,7 +149,7 @@ agents/cost-oracle.md            # the agent (cost-prediction specialist)
 skills/cost-oracle/SKILL.md      # the skill (conversational entry point)
 skills/cost-oracle/scripts/      # the engine: train / estimate / feedback CLI
 .claude-plugin/                  # plugin + marketplace manifests
-tests/                           # pytest suite (30 tests)
+tests/                           # pytest suite
 demo/                            # real captured session + walkthrough
 install.sh                       # manual installer
 ```
@@ -159,4 +162,4 @@ python3 -m pytest tests/ -v
 
 ## License
 
-[MIT](LICENSE) © 2026 John Hain
+[Apache-2.0](LICENSE) © 2026 John Hain
