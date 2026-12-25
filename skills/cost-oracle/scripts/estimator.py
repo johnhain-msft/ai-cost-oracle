@@ -13,7 +13,7 @@ import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 
-from pricing import TokenUsage, claude_request_cost_usd
+from pricing import TokenUsage, claude_request_cost_usd, normalize_model, resolve_claude_price
 from stats_util import PERCENTILE_KEYS
 
 TIERS: dict[str, str] = {
@@ -58,6 +58,9 @@ def _band_keys(tier: str) -> tuple[str, str, str]:
 
 def _model_stats(section: dict, model: str, min_samples: int) -> tuple[dict, str]:
     """Prefer the model's own history; fall back to the all-model baseline."""
+    # Training stores normalized ids for both providers; match that key without
+    # changing the spelling the caller supplied in the resulting estimate.
+    model = normalize_model(model)
     model_entry = section.get("models", {}).get(model)
     if model_entry:
         per_request = model_entry.get("cost_usd_per_request") or model_entry.get(
@@ -80,6 +83,14 @@ def _tokens_at(tokens_per_request: dict, key: str) -> TokenUsage:
         cache_write_5m_tokens=value("cache_write_5m_tokens"),
         cache_write_1h_tokens=value("cache_write_1h_tokens"),
     )
+
+
+def _prompt_tokens_at(prompt_stats: dict, key: str) -> float:
+    """Observed joint prompt length at a percentile; legacy data uses the base tier."""
+    # v2 retained only marginal category percentiles. Reconstructing a prompt
+    # from them can falsely select a long tier, so zero selects base rates; that
+    # can underestimate, and the estimate's basis asks the user to retrain.
+    return float(prompt_stats.get(key, 0) or 0)
 
 
 def _requests_for_tier(section: dict, tier: str, explicit: float | None) -> float:
@@ -113,12 +124,21 @@ def estimate_claude(
         raise ValueError("Claude corpus is empty — no session history was found")
     stats, basis = _model_stats(section, model, min_samples)
     tokens = stats["tokens_per_request"]
+    prompt_stats = stats.get("prompt_tokens_per_request") or {}
     low_key, mid_key, high_key = _band_keys(complexity)
+    keys = (low_key, mid_key, high_key)
     requests = _requests_for_tier(section, complexity, n_requests)
     per_request = {
-        key: claude_request_cost_usd(model, _tokens_at(tokens, key))
-        for key in (low_key, mid_key, high_key)
+        key: claude_request_cost_usd(
+            model, _tokens_at(tokens, key), prompt_tokens=_prompt_tokens_at(prompt_stats, key)
+        )
+        for key in keys
     }
+    if (
+        any(prompt_stats.get(key) is None for key in keys)
+        and resolve_claude_price(model).long_context_threshold is not None
+    ):
+        basis += "; prompt lengths unavailable, using base tier (retrain for observed tiers)"
     return _new_estimate(
         provider="claude",
         model=model,

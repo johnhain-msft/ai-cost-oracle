@@ -142,6 +142,26 @@ expect them to tighten as you feed back actual costs. Session-level baselines
 exclude trivial one-shot sessions so background noise doesn't drag the task
 size toward zero.
 
+Claude estimates use the standard
+[published API rates](https://platform.claude.com/docs/en/about-claude/pricing),
+including each model's own cache-read rate and Claude Haiku 5.5's higher rates
+for prompts over 100,000 tokens. Training records percentiles of each request's
+prompt length (uncached input plus cache reads and cache writes; output does not
+count), both per model and across models. Estimates use those observed lengths
+to select the tier, not the sum of separate token-category percentiles, which
+can invent a longer prompt than any request actually had.
+
+Older version-2 corpora that lack prompt-length data still load. For a model with a
+long-prompt tier, estimates then use its base (short-prompt) rates, and the CLI says
+so in the estimate's basis. An estimate from such a corpus can therefore be too low
+if the old history contained prompts over the threshold. Run
+`cost-oracle train` to collect the missing data and use observed tiers.
+Fast mode, the Batch API discount and the US-only inference surcharge are not
+modeled.
+
+After an update adds models to the price table, run `cost-oracle train` again:
+training skips Claude requests whose model has no known price.
+
 ## Repository layout
 
 ```

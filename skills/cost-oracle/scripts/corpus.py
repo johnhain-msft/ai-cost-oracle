@@ -9,15 +9,18 @@ from __future__ import annotations
 import json
 import os
 from collections import defaultdict
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable
 
 import claude_source
 import copilot_source
 from stats_util import summarize
 
-CORPUS_VERSION = 2
+CORPUS_VERSION = 3
+# v2 (main) stored only the independent token-category summaries. It is still
+# readable; estimates without joint prompt lengths use the base tier.
+SUPPORTED_CORPUS_VERSIONS = (2, CORPUS_VERSION)
 MIN_MODEL_SAMPLES = 15  # below this, fall back to the all-model baseline
 # Sessions with fewer requests than this are background noise (health checks,
 # one-shot completions) and would drag the task-size baseline toward 1; they
@@ -73,21 +76,24 @@ def _build_claude_section(requests: list[claude_source.ClaudeRequest]) -> dict:
             for r in batch
         ]
 
-    models = {
-        model: {
+    def stats_for(batch: list[claude_source.ClaudeRequest]) -> dict:
+        return {
             "tokens_per_request": _token_summaries(usage_dicts(batch)),
+            # Compute each request's prompt before summarizing: summing independent
+            # category percentiles can invent a prompt no request actually had.
+            "prompt_tokens_per_request": summarize([r.usage.prompt_tokens for r in batch]),
             "cost_usd_per_request": summarize([r.cost_usd for r in batch]),
         }
+
+    models = {
+        model: stats_for(batch)
         for model, batch in sorted(by_model.items())
     }
     return {
         "requests": len(requests),
         "sessions": len(per_session),
         "models": models,
-        "all_models": {
-            "tokens_per_request": _token_summaries(usage_dicts(requests)),
-            "cost_usd_per_request": summarize([r.cost_usd for r in requests]),
-        },
+        "all_models": stats_for(requests),
         "requests_per_session": summarize([float(len(v)) for v in _interactive(per_session)]),
         "cost_usd_per_session": summarize([sum(v) for v in _interactive(per_session)]),
     }
@@ -148,7 +154,7 @@ def load(path: Path | None = None) -> dict:
             f"No corpus at {source}. Run the training round first: cost-oracle train"
         )
     corpus = json.loads(source.read_text(encoding="utf-8"))
-    if corpus.get("version") != CORPUS_VERSION:
+    if corpus.get("version") not in SUPPORTED_CORPUS_VERSIONS:
         raise ValueError(
             f"Corpus at {source} is version {corpus.get('version')}, "
             f"expected {CORPUS_VERSION}. Re-run: cost-oracle train"

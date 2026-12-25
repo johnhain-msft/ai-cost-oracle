@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
+
 PERCENTILE_KEYS: tuple[str, ...] = ("p10", "p25", "p50", "p75", "p90")
 _PERCENTILE_VALUES: dict[str, float] = {
     "p10": 0.10,
@@ -18,11 +20,18 @@ def percentile(sorted_values: list[float], fraction: float) -> float:
         raise ValueError("percentile() requires at least one value")
     if len(sorted_values) == 1:
         return sorted_values[0]
-    rank = fraction * (len(sorted_values) - 1)
+    # Decimal percentile ranks (e.g. 0.9) and integer token counts must not
+    # drift across pricing thresholds due to binary floating-point rounding.
+    rank = Fraction(str(fraction)) * (len(sorted_values) - 1)
     lower = int(rank)
     upper = min(lower + 1, len(sorted_values) - 1)
     weight = rank - lower
-    return sorted_values[lower] * (1 - weight) + sorted_values[upper] * weight
+    if not weight:
+        return sorted_values[lower]
+    return (
+        sorted_values[lower] * (weight.denominator - weight.numerator)
+        + sorted_values[upper] * weight.numerator
+    ) / weight.denominator
 
 
 def summarize(values: list[float]) -> dict[str, float]:
