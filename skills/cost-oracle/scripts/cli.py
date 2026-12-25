@@ -150,7 +150,10 @@ def build_parser() -> argparse.ArgumentParser:
         "train", help="Build the baseline corpus from session history"
     )
     train.add_argument("--claude-dir", help="Override ~/.claude/projects")
-    train.add_argument("--copilot-db", help="Override ~/.copilot/session-store.db")
+    train.add_argument(
+        "--copilot-db",
+        help="Override $COPILOT_HOME/session-store.db (default home: ~/.copilot)",
+    )
     train.set_defaults(func=cmd_train)
 
     est = sub.add_parser("estimate", help="Estimate the cost of a task")

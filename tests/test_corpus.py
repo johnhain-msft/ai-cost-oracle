@@ -141,6 +141,29 @@ def test_training_keeps_output_only_requests_but_skips_zero_usage(tmp_path):
 
 
 @pytest.mark.unit
+def test_copilot_scan_honors_copilot_home(copilot_db, monkeypatch):
+    monkeypatch.setenv("COPILOT_HOME", str(copilot_db.parent))
+    assert len(copilot_source.scan()) == 3
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("value", [None, ""], ids=["unset", "empty"])
+def test_copilot_db_defaults_to_dot_copilot(value, monkeypatch):
+    if value is None:
+        monkeypatch.delenv("COPILOT_HOME", raising=False)
+    else:
+        monkeypatch.setenv("COPILOT_HOME", value)
+    expected = Path.home() / ".copilot" / "session-store.db"
+    assert copilot_source.default_copilot_db() == expected
+
+
+@pytest.mark.unit
+def test_copilot_db_argument_overrides_copilot_home(copilot_db, tmp_path, monkeypatch):
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "empty-home"))
+    assert len(copilot_source.scan(copilot_db)) == 3
+
+
+@pytest.mark.unit
 def test_copilot_scan_reads_aic(copilot_db):
     requests = copilot_source.scan(copilot_db)
     assert len(requests) == 3  # NULL aiu row skipped

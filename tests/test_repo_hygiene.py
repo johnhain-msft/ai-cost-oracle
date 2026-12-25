@@ -436,10 +436,10 @@ def test_ci_execution_and_concurrency_settings():
 def test_ci_test_job_steps_use_the_matrix_and_only_install_pytest():
     steps = _dig(_load_yaml(_read(CI_WORKFLOW)), "jobs", "test", "steps")
     assert steps == [
-        {"uses": "actions/checkout@v4"},
+        {"uses": "actions/checkout@v7"},
         {
             "name": "Set up Python ${{ matrix.python-version }}",
-            "uses": "actions/setup-python@v5",
+            "uses": "actions/setup-python@v7",
             "with": {"python-version": "${{ matrix.python-version }}"},
         },
         {"name": "Install test runner", "run": "python -m pip install --upgrade pip pytest"},
