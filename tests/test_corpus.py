@@ -95,7 +95,9 @@ def test_percentile_interpolates():
     [
         ([98_737] * 16 + [102_947] * 2, 0.90),
         ([98_737] * 2 + [102_947] * 12, 0.10),
+        ([91_459] * 2 + [100_949] * 18, 0.10),
     ],
+    ids=["p90", "p10", "p10-float-rounding"],
 )
 def test_percentile_keeps_exact_decimal_rank_at_threshold(values, fraction):
     assert percentile(values, fraction) == 100_000

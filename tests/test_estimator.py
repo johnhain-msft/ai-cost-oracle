@@ -297,23 +297,28 @@ def test_haiku_estimate_selects_each_band_from_observed_prompt_percentiles(tmp_p
 
 
 @pytest.mark.integration
-def test_haiku_interpolated_prompt_at_threshold_stays_short(tmp_path):
+@pytest.mark.parametrize(
+    ("complexity", "band", "sizes"),
+    [
+        ("epic", "p90", [98_737] * 16 + [102_947] * 2),
+        ("quick", "p10", [91_459] * 2 + [100_949] * 18),
+    ],
+    ids=["epic-p90", "quick-p10"],
+)
+def test_haiku_interpolated_prompt_at_threshold_stays_short(tmp_path, complexity, band, sizes):
     model = "claude-haiku-5-5"
     requests = [
-        (model, TokenUsage(input_tokens=size, output_tokens=1_000))
-        for size in [98_737] * 16 + [102_947] * 2
+        (model, TokenUsage(input_tokens=size, output_tokens=1_000)) for size in sizes
     ]
     trained = _train_claude(tmp_path, requests)
-    path = corpus.save(trained)
-    loaded = corpus.load(path)
+    loaded = corpus.load(corpus.save(trained))
+    result = estimator.estimate_claude(loaded, model, "", complexity, 1.0, n_requests=1)
+
+    assert result.expected == pytest.approx(0.0105)
+    assert "prompt lengths unavailable" not in result.basis
     stats = loaded["providers"]["claude"]["models"][model]
-    assert stats["prompt_tokens_per_request"]["p90"] == 100_000
-    assert stats["tokens_per_request"]["input_tokens"]["p90"] == 100_000
-
-    epic = estimator.estimate_claude(loaded, model, "", "epic", 1.0, n_requests=1)
-
-    assert epic.expected == pytest.approx(0.0105)
-    assert "prompt lengths unavailable" not in epic.basis
+    assert stats["prompt_tokens_per_request"][band] == 100_000
+    assert stats["tokens_per_request"]["input_tokens"][band] == 100_000
 
 
 @pytest.mark.integration
