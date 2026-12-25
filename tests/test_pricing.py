@@ -1,8 +1,7 @@
 """Unit tests for pricing math."""
 
-import pytest
-
 import cli
+import pytest
 from pricing import (
     CLAUDE_PRICES,
     ModelPrice,
@@ -84,6 +83,32 @@ def test_published_rates(model, input_rate, output_rate, cache_read_rate):
 
 
 @pytest.mark.unit
+def test_sonnet_5_plain_tokens_use_corrected_rates():
+    usage = TokenUsage(input_tokens=1_000_000, output_tokens=1_000_000)
+    assert claude_request_cost_usd("claude-sonnet-5", usage) == pytest.approx(12.00)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("claude-fable-5-2", 26.20),
+        ("claude-mythos-5-1", 32.75),
+        ("claude-opus-5-5", 13.20),
+        ("claude-sonnet-5-5", 6.60),
+        ("claude-fable-5", 33.50),
+    ],
+)
+def test_model_specific_cache_hit_rates_with_both_write_tiers(model, expected):
+    usage = TokenUsage(
+        cache_read_tokens=1_000_000,
+        cache_write_5m_tokens=1_000_000,
+        cache_write_1h_tokens=1_000_000,
+    )
+    assert claude_request_cost_usd(model, usage) == pytest.approx(expected)
+
+
+@pytest.mark.unit
 def test_opus_5_6_matches_published_worked_example():
     usage = TokenUsage(
         input_tokens=10_000, cache_read_tokens=40_000, output_tokens=15_000
@@ -98,6 +123,10 @@ def test_opus_5_6_matches_published_worked_example():
     [
         ("claude-opus-5.6", "claude-opus-5-6"),
         ("claude-sonnet-5.6", "claude-sonnet-5-6"),
+        ("claude-opus-5.5", "claude-opus-5-5"),
+        ("claude-opus-5", "claude-opus-5"),
+        ("claude-fable-5-2", "claude-fable-5-2"),
+        ("claude-fable-5", "claude-fable-5"),
         ("claude-opus-4-5-20251101", "claude-opus-4-5"),
         ("claude-opus-4-1-20250805", "claude-opus-4-1"),
         ("claude-opus-4-20250514", "claude-opus-4"),
@@ -121,6 +150,45 @@ def test_haiku_5_5_standard_rates_up_to_the_threshold():
     usage = TokenUsage(input_tokens=100_000, output_tokens=10_000)
     # 100k x $0.10/M + 10k x $0.50/M = 0.01 + 0.005
     assert claude_request_cost_usd("claude-haiku-5-5", usage) == pytest.approx(0.015)
+
+
+@pytest.mark.unit
+def test_haiku_5_5_published_base_rates():
+    model = "claude-haiku-5-5"
+    assert claude_request_cost_usd(
+        model, TokenUsage(input_tokens=100_000)
+    ) == pytest.approx(0.01)
+    assert claude_request_cost_usd(
+        model, TokenUsage(output_tokens=1_000_000)
+    ) == pytest.approx(0.50)
+    assert claude_request_cost_usd(
+        model, TokenUsage(cache_read_tokens=100_000)
+    ) == pytest.approx(0.001)
+
+
+@pytest.mark.unit
+def test_haiku_5_5_pr5_exact_threshold_and_first_token_over():
+    usage = TokenUsage(input_tokens=60_000, cache_read_tokens=40_000, output_tokens=10_000)
+    assert claude_request_cost_usd("claude-haiku-5-5", usage) == pytest.approx(0.0114)
+
+    usage = TokenUsage(
+        input_tokens=1, cache_read_tokens=50_000, cache_write_5m_tokens=30_000,
+        cache_write_1h_tokens=20_000, output_tokens=10_000,
+    )
+    assert usage.prompt_tokens == 100_001
+    assert claude_request_cost_usd("claude-haiku-5-5", usage) == pytest.approx(0.0662505)
+
+
+@pytest.mark.unit
+def test_estimated_prompt_override_only_changes_tier_selection():
+    usage = TokenUsage(input_tokens=60_000, cache_read_tokens=60_000, output_tokens=1_000)
+    assert claude_request_cost_usd("claude-haiku-5-5", usage) == pytest.approx(0.0355)
+    assert claude_request_cost_usd(
+        "claude-haiku-5-5", usage, prompt_tokens=60_000
+    ) == pytest.approx(0.0071)
+    assert claude_request_cost_usd(
+        "claude-haiku-5-5", usage, prompt_tokens=0
+    ) == pytest.approx(0.0071)
 
 
 @pytest.mark.unit
