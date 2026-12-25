@@ -439,7 +439,7 @@ def test_ci_test_job_steps_use_the_matrix_and_only_install_pytest():
         {"uses": "actions/checkout@v4"},
         {
             "name": "Set up Python ${{ matrix.python-version }}",
-            "uses": "actions/setup-python@v5",
+            "uses": "actions/setup-python@v7",
             "with": {"python-version": "${{ matrix.python-version }}"},
         },
         {"name": "Install test runner", "run": "python -m pip install --upgrade pip pytest"},
