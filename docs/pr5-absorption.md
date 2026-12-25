@@ -43,3 +43,13 @@ PR #7 is retained; no published rate was changed in this work.
 - #5's bug was not copied: the estimator now selects tiers from observed
   prompt-length percentiles. Version-2 corpora still load and conservatively
   select base rates when the prompt summary is absent; retraining collects it.
+
+## Verification
+
+- On 56049e4, both reproductions failed with
+  `python -m pytest tests/test_estimator.py -q -k haiku_tier_uses_joint`:
+  $0.033 and $0.0355 rather than $0.0066 and $0.0071.
+- After the fix, temporarily reverting only the estimator's prompt-length
+  override caused the same two failures; restoring it made them pass again.
+- `python -m pytest tests/ -v`: 118 passed on Python 3.13. The mechanical
+  gate passed changed-file lint and the full suite.
